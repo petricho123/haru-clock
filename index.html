@@ -1,0 +1,87 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#000000"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="192.png"><title>하루 시계</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:black;color:#fafafa;font:16px system-ui,sans-serif;font-variant-numeric:tabular-nums;--a:#ff961a;display:flex;height:100dvh;overflow:hidden}button,input,select{color:inherit;background:none;border:none;font:inherit;cursor:pointer;touch-action:manipulation}button:active{opacity:.65}section{min-width:0;min-height:0;padding:3vmin;display:flex;flex-direction:column;gap:2vmin}#left{flex:0 0 var(--split,45%);align-items:center;container-type:size}#right{flex:1}#bar{flex:0 0 13px;background:linear-gradient(90deg,transparent 46%,#333 46% 54%,transparent 54%);touch-action:none;cursor:col-resize;display:grid;place-items:center;padding:0}#bar:after{content:'';background:#555;border-radius:6px;width:4px;height:36px}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between}header{width:100%;height:28%;font-size:min(4cqw,3cqh)}#date{width:42%;border-right:1px solid #333;font-size:1.6em;color:var(--a);font-weight:bold}#date b{display:block;font-size:3.4em;line-height:1.05;color:white}#month{width:54%;text-align:center}#grid{display:grid;grid-template-columns:repeat(7,1fr);font-size:.86em;margin-top:.3em}#grid button{padding:0;line-height:1.5;border-radius:2em}#grid span{color:#999}#grid .sel,.on,.primary{background:var(--a);color:black}#grid .now{box-shadow:inset 0 0 0 1px var(--a)}
+#face{flex:1;min-height:0;width:100%;display:grid;place-items:center;container-type:size}canvas{width:min(100cqw,100cqh);height:min(100cqw,100cqh);cursor:pointer}nav{background:#171717;border:1px solid #393939;border-radius:30px;width:94%;font-size:clamp(12px,4cqw,21px)}nav button,.pill,.primary{flex:1;padding:.55em .25em;border-radius:30px;white-space:nowrap}
+#heads,#days{display:grid;grid-template-columns:1fr 1fr;gap:3%}#heads{font-size:clamp(16px,2.8vw,34px);font-weight:650}em{color:var(--a);font-style:normal}#days{overflow:auto;scrollbar-width:none;flex:1;touch-action:pan-y}.day{position:relative;height:calc(24 * var(--h));margin-top:12px}.hour{display:block;color:#999;width:100%;height:var(--h);border-top:1px solid #373737;text-align:left;padding:0}.hour span{background:black;display:block;width:1.7em;position:absolute;transform:translateY(calc(-50% - var(--h)/2));font-size:13px}.event,#line{position:absolute;left:25px;right:0}.event{background:#301e0b;color:#ffdeba;border-left:3px solid var(--a);text-align:left;overflow:hidden;font-size:clamp(12px,1.6vw,20px);border-radius:3px;padding:0 5px;white-space:nowrap;text-overflow:ellipsis}#line{height:2px;background:var(--a);pointer-events:none}#line:before{content:'';position:absolute;top:-4px;left:-4px;background:var(--a);width:10px;height:10px;border-radius:100%}
+dialog{background:#171717;color:white;border:1px solid #444;border-radius:22px;width:min(92vw,380px)}dialog::backdrop{background:#000b}form,.panel{display:grid;gap:14px}input,select,.pill{background:#292929;border-radius:14px;padding:10px;min-width:0;max-width:100%}form input{width:100%}.panel{width:100%;max-height:100%;overflow:auto;text-align:center;gap:2cqh;font-size:clamp(12px,min(5cqw,6cqh),21px)}.panel .row,form .row{gap:5px}.panel strong{font-size:min(19cqw,27cqh);letter-spacing:-.05em}.panel input{width:100%}progress{width:100%;accent-color:var(--a)}small{color:#aaa}
+@media(orientation:portrait){body{flex-direction:column}#bar{background:linear-gradient(transparent 46%,#333 46% 54%,transparent 54%);cursor:row-resize}#bar:after{width:36px;height:4px}section{gap:1.5vmin}#left{flex-basis:var(--split,52%)}}
+</style>
+<section id="left"><header><button id="date"></button><div id="month"><div class="row"><button id="prev">‹</button><b id="label"></b><button id="next">›</button></div><div id="grid"></div></div></header><div id="face"></div><nav><button>시계</button><button>타이머</button><button>스톱워치</button></nav></section>
+<button id="bar" aria-label="화면 비율 조절"></button><section id="right"><div id="heads"></div><div id="days"></div></section>
+<dialog id="edit"><form><div class="row"><b id="when"></b><button type="button" onclick="edit.close()">닫기</button></div><input id="titleBox" required placeholder="일정 이름" maxlength="60"><div class="row"><input id="start" type="time" required>–<input id="end" type="time" required></div><small>종료 00:00은 자정으로 저장돼요.</small><div class="row"><button type="button" class="pill" id="del">삭제</button><button class="primary">저장</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id),range=n=>Array.from({length:n},(_,i)=>i),pad=n=>String(n).padStart(2,'0'),key=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-'),add=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n),week='일월화수목금토',ns='haru:'+location.pathname.replace(/index.html$/,'')
+let s=JSON.parse(localStorage.getItem(ns)||'null')||{events:{},mode:0,minutes:50,elapsed:0,logs:{},subject:'공부'},save=()=>localStorage.setItem(ns,JSON.stringify(s)),today=new Date(),selected=today,editing,audio,portrait=()=>innerHeight>=innerWidth
+function choose(d){
+selected=d;let y=d.getFullYear(),m=d.getMonth()
+$('date').innerHTML=week[today.getDay()]+'요일<b>'+today.getDate()+'</b>'
+$('label').textContent=y+'년 '+(m+1)+'월'
+$('grid').innerHTML=[...week].map(w=>'<span>'+w+'</span>').join('')+'<i></i>'.repeat(new Date(y,m,1).getDay())
+range(new Date(y,m+1,0).getDate()).forEach(i=>{let b=document.createElement('button'),v=new Date(y,m,i+1);b.textContent=i+1;b.className=(key(v)==key(today)?'now ':'')+(i+1==d.getDate()?'sel':'');b.onclick=()=>choose(v);$('grid').append(b)})
+let scroll=$('days').scrollTop
+$('heads').replaceChildren();$('days').replaceChildren()
+for(let j of [0,1]){
+let v=add(d,j),k=key(v),h=document.createElement('div');h.className='row';h.innerHTML='<div>'+(k==key(today)?'오늘':k==key(add(today,1))?'내일':week[v.getDay()]+'요일')+' <em>'+v.getDate()+'</em></div><button>＋</button>';h.lastChild.onclick=()=>openEvent(k,new Date().getHours()*60);$('heads').append(h)
+let col=document.createElement('div');col.className='day';$('days').append(col)
+range(24).forEach(i=>{let b=document.createElement('button');b.className='hour';b.innerHTML='<span>'+pad(i)+'</span>';b.onclick=()=>openEvent(k,i*60);col.append(b)})
+;(s.events[k]||[]).forEach(e=>{let b=document.createElement('button');b.className='event';b.style.top=e.a/14.4+'%';b.style.height=(e.z-e.a)/14.4+'%';b.textContent=e.name;b.onclick=()=>openEvent(k,e.a,e);col.append(b)})
+if(k==key(today))col.insertAdjacentHTML('beforeend','<div id="line"></div>')
+}
+$('days').scrollTop=scroll;tick()
+}
+const hm=n=>pad(Math.floor(n/60)%24)+':'+pad(n%60),mins=t=>+t.slice(0,2)*60 + +t.slice(3)
+function openEvent(k,a,e){editing={k,e};$('when').textContent=k;$('titleBox').value=e?.name||'';$('start').value=hm(a);$('end').value=hm(e?.z||a+60);$('del').hidden=!e;$('edit').showModal()}
+function storeEvent(remove){let {k,e}=editing,list=(s.events[k]||[]).filter(x=>x!==e)
+if(!remove){let a=mins($('start').value),z=mins($('end').value)||1440,name=$('titleBox').value.trim();if(!name||z<=a)return alert('이름과 시작·종료 시간을 확인해 줘.');if(list.some(x=>x.a<z&&x.z>a))return alert('겹치는 일정이 있어.');list.push({a,z,name})}
+s.events[k]=list;save();$('edit').close();choose(selected)}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();storeEvent(false)}
+$('del').onclick=()=>storeEvent(true)
+$('date').onclick=()=>{choose(today);layout()}
+for(let [id,n] of [['prev',-1],['next',1]])$(id).onclick=()=>choose(new Date(selected.getFullYear(),selected.getMonth()+n,1))
+function layout(){document.body.style.setProperty('--split',(s[portrait()?'vert':'wide']||(portrait()?52:45))+'%');let h=Math.max(44,$('days').clientHeight/9.45);$('days').style.setProperty('--h',h+'px');$('days').scrollTop=Math.max(0,Math.min(15,new Date().getHours()-2))*h;tick()}
+$('bar').onpointerdown=e=>$('bar').setPointerCapture(e.pointerId)
+$('bar').onpointermove=e=>{if($('bar').hasPointerCapture(e.pointerId)){s[portrait()?'vert':'wide']=Math.min(65,Math.max(35,100*(portrait()?e.clientY/innerHeight:e.clientX/innerWidth)));layout()}}
+$('bar').onlostpointercapture=save;onresize=layout
+function draw(d){
+let c=$('dial').getContext('2d');c.setTransform(1,0,0,1,500,500);c.clearRect(-500,-500,1000,1000);c.lineCap='round'
+function hand(t,len,w,color,from=0){c.save();c.rotate(t*Math.PI*2);c.strokeStyle=color;c.lineWidth=w;c.beginPath();c.moveTo(0,-from);c.lineTo(0,-len);c.stroke();c.restore()}
+for(let i=0;i<60;i++){let r=476/Math.pow(Math.cos(i*Math.PI/30)**4+Math.sin(i*Math.PI/30)**4,.25);hand(i/60,r,i%5?4:11,i%5?'#aaa':'white',r-(i%5?26:57))}
+c.fillStyle='white';c.font='bold 114px sans-serif';c.textAlign='center';c.textBaseline='middle';[12,3,6,9].forEach((n,i)=>c.fillText(n,339*Math.sin(i*Math.PI/2),-339*Math.cos(i*Math.PI/2)))
+let m=d.getMinutes()+d.getSeconds()/60;hand((d.getHours()+m/60)/12,263,32,'white');hand(m/60,409,21,'white');hand(d.getSeconds()/60,440,6,'#ff961a',-68);hand(0,1,44,'white');hand(0,1,15,'#ff961a')}
+const duration=ms=>{let n=Math.max(0,Math.floor(ms/1000));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(pad).join(':')},leftTime=()=>s.until?s.until-Date.now():s.left??s.minutes*60000
+function unlock(){try{audio??=new AudioContext();audio.resume()}catch{}}
+function ring(){if(audio)for(let i=0;i<3;i++){let o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.42;o.frequency.value=740;g.gain.value=.15;g.gain.exponentialRampToValueAtTime(.001,t+.36);o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.4)}}
+function timer(n){unlock();s.minutes=n;s.until=Date.now()+n*60000;s.left=null;s.done=false;save();render()}
+function record(){if(!s.running)return;let now=Date.now();s.elapsed+=now-s.running;while(s.running<now){let d=new Date(s.running),stop=Math.min(+add(d,1),now),list=s.logs[key(d)]??=[];list.push([s.subject,stop-s.running]);s.running=stop}s.running=null}
+function render(){
+document.querySelectorAll('nav button').forEach((b,i)=>{b.className=s.mode===i?'on':'';b.onclick=()=>{s.mode=i;save();render()}})
+let f=$('face')
+if(!s.mode){f.innerHTML=s.digital?'<div class="panel"><strong id="digits"></strong></div>':'<canvas id="dial" width="1000" height="1000"></canvas>';f.firstChild.onclick=()=>{s.digital=!s.digital;save();render()}}
+else if(s.mode===1){
+f.innerHTML='<div class="panel"><strong id="digits"></strong><progress id="meter"></progress><div class="row">'+[10,20,30,50].map(n=>'<button class="pill" onclick="timer('+n+')">'+n+'분</button>').join('')+'</div><div class="row"><input aria-label="분" id="custom" type="number" min="1" max="1440" value="'+s.minutes+'">분<button class="primary" id="go">'+(s.until?'일시정지':s.left?'계속':'시작')+'</button><button class="pill" id="reset">초기화</button></div><small id="note"></small></div>'
+$('go').onclick=()=>{unlock();if(s.until){s.left=Math.max(0,leftTime());s.until=null}else if(s.left){s.until=Date.now()+s.left;s.left=null}else{if(!$('custom').value||!$('custom').reportValidity())return;return timer(+$('custom').value)}save();render()}
+$('reset').onclick=()=>{s.left=s.until=null;s.done=false;save();render()}
+}else{
+f.innerHTML='<div class="panel"><strong id="digits"></strong><input id="subject" placeholder="과목명" maxlength="24"><div class="row"><button class="primary" id="run">'+(s.running?'일시정지':'시작')+'</button><button class="pill" id="finish">기록 후 초기화</button></div><small id="total"></small><small id="log"></small></div>'
+$('subject').value=s.subject;$('subject').disabled=!!s.running||!!s.elapsed
+$('run').onclick=()=>{if(s.running)record();else{s.subject=$('subject').value.trim()||'공부';s.running=Date.now()}save();render()}
+$('finish').onclick=()=>{record();s.elapsed=0;save();render()}
+}tick()}
+function tick(){
+let d=new Date()
+if(key(today)!=key(d)){let follow=key(today)==key(selected);today=d;choose(follow?d:selected);return}
+if($('line'))$('line').style.top=(d.getHours()*60+d.getMinutes())/14.4+'%'
+if(s.until&&leftTime()<=0){s.until=null;s.left=0;s.done=true;save();ring();render();return}
+document.querySelectorAll('nav button')[1].textContent=s.done?'종료 ✓':s.until&&s.mode!==1?duration(leftTime()+999):'타이머'
+if($('dial'))draw(d)
+else if($('digits')){
+if(!s.mode)$('digits').textContent=d.toTimeString().slice(0,8)
+if(s.mode===1){$('digits').textContent=duration(leftTime()+999);$('meter').value=leftTime()/(s.minutes*60000);$('note').textContent=s.done?'시간이 됐어요':s.until?'집중 중':s.left?'잠시 멈춤':'분 버튼을 누르면 바로 시작해요'}
+if(s.mode===2){$('digits').textContent=duration(s.elapsed+(s.running?Date.now()-s.running:0));let map=new Map(),sum=0;function count(n,t){sum+=t;map.set(n,(map.get(n)||0)+t)};(s.logs[key(d)]||[]).forEach(x=>count(...x));if(s.running)count(s.subject,Date.now()-Math.max(+add(d,0),s.running));$('total').textContent='오늘 누적  '+duration(sum);$('log').textContent=[...map].map(([n,t])=>n+' '+duration(t)).join(' · ')}
+}}
+render();choose(today);layout();setInterval(tick,500)
+async function wake(){try{await navigator.wakeLock.request('screen')}catch{}}
+wake();document.onvisibilitychange=()=>{if(!document.hidden){wake();tick()}}
+if('serviceWorker'in navigator&&location.protocol!='file:')navigator.serviceWorker.register('./sw.js')
+</script></html>
