@@ -6,8 +6,10 @@ header,nav,.row{display:flex;align-items:center;justify-content:space-between}he
 #heads,#days{display:grid;grid-template-columns:1fr 1fr;gap:3%}#heads{font-size:clamp(16px,2.8vw,34px);font-weight:650}em{color:var(--a);font-style:normal}#days{overflow:auto;scrollbar-width:none;flex:1;touch-action:pan-y}.day{position:relative;height:calc(24 * var(--h));margin-top:12px}.hour{display:block;color:#999;width:100%;height:var(--h);border-top:1px solid #373737;text-align:left;padding:0}.hour span{background:black;display:block;width:1.7em;position:absolute;transform:translateY(calc(-50% - var(--h)/2));font-size:13px}.event,#line{position:absolute;left:25px;right:0}.event{background:#301e0b;color:#ffdeba;border-left:3px solid var(--a);text-align:left;overflow:hidden;font-size:clamp(12px,1.6vw,20px);border-radius:3px;padding:0 5px;white-space:nowrap;text-overflow:ellipsis}#line{height:2px;background:var(--a);pointer-events:none}#line:before{content:'';position:absolute;top:-4px;left:-4px;background:var(--a);width:10px;height:10px;border-radius:100%}
 dialog{background:#171717;color:white;border:1px solid #444;border-radius:22px;width:min(92vw,380px)}dialog::backdrop{background:#000b}form,.panel{display:grid;gap:14px}input,select,.pill{background:#292929;border-radius:14px;padding:10px;min-width:0;max-width:100%}form input{width:100%}.panel{width:100%;max-height:100%;overflow:auto;text-align:center;gap:2cqh;font-size:clamp(12px,min(5cqw,6cqh),21px)}.panel .row,form .row{gap:5px}.panel strong{font-size:min(19cqw,27cqh);letter-spacing:-.05em}.panel input{width:100%}progress{width:100%;accent-color:var(--a)}small{color:#aaa}
 @media(orientation:portrait){body{flex-direction:column}#bar{background:linear-gradient(transparent 46%,#333 46% 54%,transparent 54%);cursor:row-resize}#bar:after{width:36px;height:4px}section{gap:1.5vmin}#left{flex-basis:var(--split,52%)}}
+#keepScreen{font-size:clamp(12px,3.6cqw,16px);color:#bbb;min-height:34px;margin-top:-1vmin;flex:none}
+#keepScreen.active{color:var(--a)}
 </style>
-<section id="left"><header><button id="date"></button><div id="month"><div class="row"><button id="prev">‹</button><b id="label"></b><button id="next">›</button></div><div id="grid"></div></div></header><div id="face"></div><nav><button>시계</button><button>타이머</button><button>스톱워치</button></nav></section>
+<section id="left"><header><button id="date"></button><div id="month"><div class="row"><button id="prev">‹</button><b id="label"></b><button id="next">›</button></div><div id="grid"></div></div></header><div id="face"></div><nav><button>시계</button><button>타이머</button><button>스톱워치</button></nav><button id="keepScreen" aria-live="polite">화면 켜짐 유지</button></section>
 <button id="bar" aria-label="화면 비율 조절"></button><section id="right"><div id="heads"></div><div id="days"></div></section>
 <dialog id="edit"><form><div class="row"><b id="when"></b><button type="button" onclick="edit.close()">닫기</button></div><input id="titleBox" required placeholder="일정 이름" maxlength="60"><div class="row"><input id="start" type="time" required>–<input id="end" type="time" required></div><small>종료 00:00은 자정으로 저장돼요.</small><div class="row"><button type="button" class="pill" id="del">삭제</button><button class="primary">저장</button></div></form></dialog>
 <script>
@@ -81,7 +83,49 @@ if(s.mode===1){$('digits').textContent=duration(leftTime()+999);$('meter').value
 if(s.mode===2){$('digits').textContent=duration(s.elapsed+(s.running?Date.now()-s.running:0));let map=new Map(),sum=0;function count(n,t){sum+=t;map.set(n,(map.get(n)||0)+t)};(s.logs[key(d)]||[]).forEach(x=>count(...x));if(s.running)count(s.subject,Date.now()-Math.max(+add(d,0),s.running));$('total').textContent='오늘 누적  '+duration(sum);$('log').textContent=[...map].map(([n,t])=>n+' '+duration(t)).join(' · ')}
 }}
 render();choose(today);layout();setInterval(tick,500)
-async function wake(){try{await navigator.wakeLock.request('screen')}catch{}}
-wake();document.onvisibilitychange=()=>{if(!document.hidden){wake();tick()}}
+{
+const btn=document.getElementById('keepScreen')
+let lock=null,pending=false,retry
+function status(label){
+ btn.textContent='화면 켜짐 유지 · '+label
+ btn.setAttribute('aria-pressed',String(s.keepScreen!==false))
+ btn.classList.toggle('active',!!lock&&!lock.released)
+}
+function sync(){
+ clearTimeout(retry)
+ if(!navigator.wakeLock){btn.disabled=true;status('미지원');return}
+ if(s.keepScreen===false||document.hidden){
+   const old=lock;lock=null
+   if(old)old.release().catch(()=>{})
+   status(s.keepScreen===false?'꺼짐':'대기');return
+ }
+ if(pending||lock&&!lock.released)return
+ pending=true;status('요청 중')
+ navigator.wakeLock.request('screen').then(handle=>{
+   pending=false;lock=handle
+   function lost(){
+     if(lock!==handle)return
+     lock=null;status('중단됨')
+     retry=setTimeout(sync,2000)
+   }
+   handle.addEventListener('release',lost,{once:true})
+   if(handle.released)lost()
+   else if(document.hidden||s.keepScreen===false)sync()
+   else status('켜짐')
+ }).catch(()=>{
+   pending=false
+   if(s.keepScreen===false||document.hidden)return
+   status('제한됨')
+   retry=setTimeout(sync,30000)
+ })
+}
+btn.onclick=()=>{s.keepScreen=s.keepScreen===false;save();sync()}
+document.addEventListener('visibilitychange',()=>{sync();if(!document.hidden)tick()})
+window.addEventListener('pageshow',sync)
+window.addEventListener('focus',sync)
+document.addEventListener('pointerdown',e=>{if(e.target!==btn&&!lock)sync()})
+sync()
+}
 if('serviceWorker'in navigator&&location.protocol!='file:')navigator.serviceWorker.register('./sw.js')
 </script></html>
+
